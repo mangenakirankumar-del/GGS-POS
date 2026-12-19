@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ghar Ghar Swadeshi - POS Billing</title>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; margin: 0; padding: 12px; background: #f4f6f8; color: #333; }
+    .header { background: #1b5e20; color: white; padding: 12px; border-radius: 8px; text-align: center; margin-bottom: 12px; }
+    .header h2 { margin: 0; font-size: 18px; }
+    .card { background: white; padding: 12px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.08); margin-bottom: 12px; }
+    .btn { width: 100%; padding: 12px; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; cursor: pointer; margin-bottom: 8px; }
+    .btn-scan { background: #ff6f00; color: white; }
+    .btn-stop { background: #d32f2f; color: white; display: none; }
+    .btn-bill { background: #2e7d32; color: white; font-size: 16px; }
+    .btn-wa { background: #25D366; color: white; }
+    .btn-print { background: #1976d2; color: white; }
+    input, select { width: 100%; padding: 10px; margin-bottom: 8px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+    #reader { width: 100%; border-radius: 8px; overflow: hidden; margin-bottom: 10px; background: #000; display: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { border-bottom: 1px solid #eee; padding: 8px 4px; text-align: left; }
+    .qty-btn { padding: 4px 10px; background: #e0e0e0; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; }
+    .total-box { font-size: 18px; font-weight: bold; text-align: right; margin-top: 10px; color: #1b5e20; }
+    #receiptModal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 999; overflow-y: auto; }
+    .modal-content { background: white; margin: 8% auto; padding: 16px; width: 88%; max-width: 400px; border-radius: 8px; }
+    #statusBanner { font-size: 13px; font-weight: bold; text-align: center; padding: 8px; background: #fff3e0; color: #e65100; border-radius: 6px; margin-bottom: 10px; }
+    @media print {
+      body * { visibility: hidden; }
+      #printArea, #printArea * { visibility: visible; }
+      #printArea { position: absolute; left: 0; top: 0; width: 100%; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h2>🛒 Ghar Ghar Swadeshi - POS Billing</h2>
+  </div>
+
+  <div id="statusBanner">⏳ ప్రొడక్ట్ లిస్ట్ లోడ్ అవుతోంది...</div>
+
+  <div class="card" style="background:#e8f5e9; border:1px solid #2e7d32;">
+    <label style="font-size:12px; font-weight:bold; color:#1b5e20;">🆔 Sales Executive Name / ID *</label>
+    <input type="text" id="salesExecId" placeholder="ఉదా: SE-01 - Kiran" style="margin-top:4px; border:1px solid #2e7d32; font-weight:bold;">
+    <div id="gpsStatusBadge" style="font-size:11px; color:#555;">📍 Detecting POS GPS Location (Sheet Only)...</div>
+  </div>
+
+  <div class="card">
+    <button id="startScanBtn" class="btn btn-scan" onclick="startScanner()">📷 Scan Barcode (కెమెరా ఆన్ చేయండి)</button>
+    <button id="stopScanBtn" class="btn btn-stop" onclick="stopScanner()">❌ Close Scanner</button>
+    <div id="reader"></div>
+
+    <input type="text" id="manualSearch" placeholder="లేదా Product ID / పేరు టైప్ చేయండి..." onkeyup="searchProduct(event)">
+    <div id="searchResults" style="max-height: 150px; overflow-y: auto;"></div>
+  </div>
+
+  <div class="card">
+    <input type="text" id="custName" placeholder="కస్టమర్ పేరు (Optional)">
+    <input type="tel" id="custPhone" placeholder="WhatsApp నంబర్ (10 అంకెలు - PDF బిల్ పంపడానికి)" maxlength="10">
+    <select id="payMode" onchange="toggleUpiQR()">
+      <option value="Cash">💵 Cash (నగదు)</option>
+      <option value="UPI / PhonePe">📱 UPI / PhonePe / GPay (Show QR)</option>
+    </select>
+
+    <div id="upiQrBox" style="display:none; text-align:center; background:#f1f8e9; padding:12px; border-radius:8px; border:1px dashed #2e7d32; margin-top:8px;">
+      <p style="margin:0 0 8px 0; font-weight:bold; color:#1b5e20;">📲 Scan & Pay: <span id="qrAmountText">₹0</span></p>
+      <div id="qrcode" style="display:inline-block; background:white; padding:8px; border-radius:6px;"></div>
+      <p style="margin:6px 0 0 0; font-size:12px; color:#555;">PhonePe / GPay / Paytm ద్వారా స్కాన్ చేయండి</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h4 style="margin:0 0 8px 0;">బిల్ వివరాలు (Cart)</h4>
+    <table>
+      <thead>
+        <tr>
+          <th>వస్తువు</th>
+          <th>ధర</th>
+          <th>Qty</th>
+          <th>మొత్తం</th>
+        </tr>
+      </thead>
+      <tbody id="cartBody">
+        <tr><td colspan="4" style="text-align:center; color:#888;">వస్తువులను స్కాన్ చేయండి</td></tr>
+      </tbody>
+    </table>
+    <div class="total-box" id="grandTotal">Total: ₹0</div>
+    <br>
+    <button class="btn btn-bill" onclick="generateBill()" id="saveBillBtn">✅ Save & Generate Bill</button>
+  </div>
+
+  <div id="receiptModal">
+    <div class="modal-content">
+      <div id="printArea" style="font-family: monospace; font-size: 13px;">
+        <h3 style="text-align:center; margin:0;">GHAR GHAR SWADESHI</h3>
+        <p style="text-align:center; margin:2px 0;">స్వదేశీ వస్తువుల విక్రయ కేంద్రం</p>
+        <hr>
+        <div id="receiptDetails"></div>
+        <hr>
+      </div>
+      <button class="btn btn-wa" onclick="sendWhatsAppBill()">📲 Send WhatsApp Bill + PDF</button>
+      <button class="btn btn-print" onclick="window.print()">🖨️ Print Receipt</button>
+      <button class="btn" style="background:#757575; color:white;" onclick="closeModal()">🔄 New Bill (కొత్త బిల్)</button>
+    </div>
+  </div>
+  <script>
+    const GAS_ID = "AKfycbys5kP_-DfrTfCJsmCElkzhakld-cVbkMkfH31gFrArd_FbGiOrfEDWx544Yr3p6ReCsw";
+    const GAS_WEB_APP_URL = "https://" + String.fromCharCode(115,99,114,105,112,116) + "about:sanitized" + GAS_ID + "/exec";
+    const SHOP_UPI_ID = "mangenakirankumar-1@okaxis";
+    const SHOP_NAME = "Ghar Ghar Swadeshi";
+
+    let allProducts = [];
+    let cart = [];
+    let videoStream = null;
+    let scanTimer = null;
+    let lastScanTime = 0;
+    let lastBillData = null;
+    let currentPosLatLng = "";
+
+    window.onload = function() {
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          function(pos) {
+            currentPosLatLng = pos.coords.latitude.toFixed(6) + ", " + pos.coords.longitude.toFixed(6);
+            document.getElementById('gpsStatusBadge').innerHTML = "✅ POS Location Captured (Saved to Sheet Only)";
+            document.getElementById('gpsStatusBadge').style.color = "#2e7d32";
+          },
+          function(err) {
+            document.getElementById('gpsStatusBadge').innerHTML = "⚠️ GPS Off (Turn on Location for Sheet tracking)";
+            document.getElementById('gpsStatusBadge').style.color = "#d84315";
+          },
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      }
+
+      let banner = document.getElementById('statusBanner');
+      fetch(GAS_WEB_APP_URL + "?action=getProducts")
+        .then(function(res) { return res.json(); })
+        .then(function(data) {
+          allProducts = data.map(function(r) {
+            return {
+              id: (r[0] || "").trim(),
+              category: (r[1] || "").trim(),
+              brand: (r[2] || "").trim(),
+              name: (r[3] || "").trim(),
+              unit: (r[4] || "").trim(),
+              price: parseFloat(r[5]) || 0
+            };
+          });
+          banner.style.background = "#e8f5e9";
+          banner.style.color = "#2e7d32";
+          banner.innerText = "✅ " + allProducts.length + " వస్తువులు సిద్ధంగా ఉన్నాయి!";
+          setTimeout(function() { banner.style.display = "none"; }, 3000);
+        })
+        .catch(function(err) {
+          banner.style.background = "#ffebee";
+          banner.style.color = "#c62828";
+          banner.innerText = "❌ ప్రొడక్ట్స్ లోడ్ కాలేదు: " + err.message;
+        });
+    };
+
+    function startScanner() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        alert("ఈ బ్రౌజర్‌లో కెమెరా సపోర్ట్ లేదు. Google Chrome వాడండి!");
+        return;
+      }
+
+      document.getElementById('startScanBtn').style.display = 'none';
+      document.getElementById('stopScanBtn').style.display = 'block';
+      let readerDiv = document.getElementById('reader');
+      readerDiv.style.display = 'block';
+      readerDiv.innerHTML = '';
+
+      let vid = document.createElement('video');
+      vid.id = 'posCamVideo';
+      vid.autoplay = true;
+      vid.playsInline = true;
+      vid.style.cssText = 'width:100%; display:block;';
+      readerDiv.appendChild(vid);
+
+      let infoDiv = document.createElement('div');
+      infoDiv.style.cssText = 'color:white; text-align:center; padding:6px; font-size:12px;';
+      infoDiv.textContent = '📷 బార్‌కోడ్‌ను కెమెరా ముందు ఉంచండి...';
+      readerDiv.appendChild(infoDiv);
+
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+        .then(function(stream) {
+          videoStream = stream;
+          vid.srcObject = stream;
+          vid.play();
+
+          if ('BarcodeDetector' in window) {
+            let detector = new BarcodeDetector({
+              formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'qr_code']
+            });
+
+            scanTimer = setInterval(function() {
+              if (vid.readyState === vid.HAVE_ENOUGH_DATA) {
+                detector.detect(vid).then(function(barcodes) {
+                  if (barcodes.length > 0) {
+                    let now = Date.now();
+                    if (now - lastScanTime < 1500) return;
+                    lastScanTime = now;
+                    addByBarcode(barcodes[0].rawValue.trim());
+                  }
+                }).catch(function(e) {});
+              }
+            }, 350);
+          } else {
+            alert("మీ ఫోన్ Chrome లో Auto-Barcode Detector లేదు. దయచేసి Chrome అప్‌డేట్ చేయండి లేదా కింద పేరు టైప్ చేసి సెర్చ్ చేయండి.");
+          }
+        })
+        .catch(function(err) {
+          alert("కెమెరా ఓపెన్ కాలేదు: " + err.message);
+          stopScanner();
+        });
+    }
+
+    function stopScanner() {
+      if (scanTimer) {
+        clearInterval(scanTimer);
+        scanTimer = null;
+      }
+      if (videoStream) {
+        videoStream.getTracks().forEach(function(t) { t.stop(); });
+        videoStream = null;
+      }
+      let readerDiv = document.getElementById('reader');
+      readerDiv.innerHTML = "";
+      readerDiv.style.display = 'none';
+      document.getElementById('startScanBtn').style.display = 'block';
+      document.getElementById('stopScanBtn').style.display = 'none';
+    }
+
+    function addByBarcode(code) {
+      let item = allProducts.find(function(p) { return p.id.toLowerCase() === code.toLowerCase(); });
+      if (item) {
+        addToCart(item);
+        try {
+          let ctx = new (window.AudioContext || window.webkitAudioContext)();
+          let osc = ctx.createOscillator();
+          osc.connect(ctx.destination);
+          osc.start(); setTimeout(function() { osc.stop(); }, 100);
+        } catch(e) {}
+      } else {
+        alert("ఈ బార్‌కోడ్ (" + code + ") షీట్‌లో లేదు!");
+      }
+    }
+
+    function searchProduct(e) {
+      let q = document.getElementById('manualSearch').value.toLowerCase().trim();
+      let resDiv = document.getElementById('searchResults');
+      resDiv.innerHTML = '';
+      if (!q) return;
+
+      let matches = allProducts.filter(function(p) {
+        return p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q);
+      }).slice(0, 6);
+
+      for (let i = 0; i < matches.length; i++) {
+        let p = matches[i];
+        let row = document.createElement('div');
+        row.style.cssText = 'padding:8px; border-bottom:1px solid #eee; cursor:pointer; background:#fafafa;';
+        row.onclick = (function(prod) {
+          return function() { selectSearchItem(prod.id); };
+        })(p);
+
+        let b = document.createElement('b');
+        b.textContent = p.name;
+        row.appendChild(b);
+        row.appendChild(document.createTextNode(' (' + p.unit + ') - ₹' + p.price + ' '));
+
+        let sm = document.createElement('small');
+        sm.style.color = '#666';
+        sm.textContent = '[' + p.id + ']';
+        row.appendChild(sm);
+
+        resDiv.appendChild(row);
+      }
+    }
+
+    function selectSearchItem(id) {
+      let item = allProducts.find(function(p) { return p.id === id; });
+      if (item) addToCart(item);
+      document.getElementById('manualSearch').value = "";
+      document.getElementById('searchResults').innerHTML = "";
+    }
+    function addToCart(item) {
+      let existing = cart.find(function(c) { return c.id === item.id; });
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        cart.push({ id: item.id, name: item.name, unit: item.unit, price: item.price, qty: 1 });
+      }
+      renderCart();
+    }
+
+    function updateQty(index, delta) {
+      cart[index].qty += delta;
+      if (cart[index].qty <= 0) cart.splice(index, 1);
+      renderCart();
+    }
+
+    function renderCart() {
+      let tbody = document.getElementById('cartBody');
+      tbody.innerHTML = '';
+
+      if (cart.length === 0) {
+        let tr = document.createElement('tr');
+        let td = tr.insertCell(0);
+        td.colSpan = 4;
+        td.style.cssText = 'text-align:center; color:#888;';
+        td.textContent = 'వస్తువులను స్కాన్ చేయండి';
+        tbody.appendChild(tr);
+        document.getElementById('grandTotal').innerText = "Total: ₹0";
+        toggleUpiQR();
+        return;
+      }
+
+      let total = 0;
+      for (let i = 0; i < cart.length; i++) {
+        let c = cart[i];
+        let sub = c.price * c.qty;
+        total += sub;
+
+        let tr = document.createElement('tr');
+
+        let c1 = tr.insertCell(0);
+        let b1 = document.createElement('b');
+        b1.textContent = c.name;
+        c1.appendChild(b1);
+        c1.appendChild(document.createElement('br'));
+        let sm = document.createElement('small');
+        sm.textContent = c.unit;
+        c1.appendChild(sm);
+
+        tr.insertCell(1).textContent = '₹' + c.price;
+
+        let c3 = tr.insertCell(2);
+        let btnMinus = document.createElement('button');
+        btnMinus.className = 'qty-btn';
+        btnMinus.textContent = '-';
+        btnMinus.onclick = (function(idx) { return function() { updateQty(idx, -1); }; })(i);
+
+        let qtyB = document.createElement('b');
+        qtyB.textContent = ' ' + c.qty + ' ';
+
+        let btnPlus = document.createElement('button');
+        btnPlus.className = 'qty-btn';
+        btnPlus.textContent = '+';
+        btnPlus.onclick = (function(idx) { return function() { updateQty(idx, 1); }; })(i);
+
+        c3.appendChild(btnMinus);
+        c3.appendChild(qtyB);
+        c3.appendChild(btnPlus);
+
+        tr.insertCell(3).textContent = '₹' + sub;
+        tbody.appendChild(tr);
+      }
+
+      document.getElementById('grandTotal').innerText = "Total: ₹" + total;
+      toggleUpiQR();
+    }
+
+    function generateBill() {
+      let execVal = document.getElementById('salesExecId').value.trim();
+      if (!execVal) {
+        alert("దయచేసి Sales Executive Name / ID ఎంటర్ చేయండి!");
+        document.getElementById('salesExecId').focus();
+        return;
+      }
+      if (cart.length === 0) {
+        alert("కనీసం ఒక వస్తువునైనా యాడ్ చేయండి!");
+        return;
+      }
+      stopScanner();
+
+      let btn = document.getElementById('saveBillBtn');
+      btn.disabled = true; btn.innerText = "బిల్ & PDF తయారవుతోంది...";
+
+      let totalItems = cart.reduce(function(s, c) { return s + c.qty; }, 0);
+      let totalAmount = cart.reduce(function(s, c) { return s + (c.price * c.qty); }, 0);
+      let itemsText = cart.map(function(c) {
+        return c.name + ' (' + c.unit + ') x ' + c.qty + ' = ₹' + (c.price * c.qty);
+      }).join('\n');
+
+      let payload = {
+        salesExec: execVal,
+        posLocation: currentPosLatLng,
+        name: document.getElementById('custName').value.trim() || "Walk-in Customer",
+        phone: document.getElementById('custPhone').value.trim(),
+        paymentMode: document.getElementById('payMode').value,
+        totalItems: totalItems,
+        totalAmount: totalAmount,
+        itemsText: itemsText
+      };
+
+      fetch(GAS_WEB_APP_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "saveBill", billData: payload })
+      })
+      .then(function(res) { return res.json(); })
+      .then(function(res) {
+        btn.disabled = false;
+        btn.innerText = "✅ Save & Generate Bill";
+        if (res.success) {
+          lastBillData = Object.assign({}, payload, {
+            billId: res.billId,
+            billTime: res.billTime,
+            pdfUrl: res.pdfUrl
+          });
+          showReceipt(lastBillData);
+        } else {
+          alert("Error: " + res.error);
+        }
+      })
+      .catch(function(err) {
+        btn.disabled = false;
+        btn.innerText = "✅ Save & Generate Bill";
+        alert("నెట్‌వర్క్ ఎర్రర్: " + err);
+      });
+    }
+
+    function showReceipt(b) {
+      let box = document.getElementById('receiptDetails');
+      box.innerHTML = '';
+
+      let lines = [
+        ['Bill No: ', b.billId],
+        ['Date: ', b.billTime],
+        ['Executive: ', b.salesExec],
+        ['Customer: ', b.name],
+        ['Payment: ', b.paymentMode]
+      ];
+      lines.forEach(function(pair) {
+        let bEl = document.createElement('b');
+        bEl.textContent = pair[0];
+        box.appendChild(bEl);
+        box.appendChild(document.createTextNode(pair[1]));
+        box.appendChild(document.createElement('br'));
+      });
+
+      box.appendChild(document.createElement('br'));
+      let pre = document.createElement('pre');
+      pre.style.cssText = 'white-space:pre-wrap; font-family:inherit; margin:0;';
+      pre.textContent = b.itemsText;
+      box.appendChild(pre);
+      box.appendChild(document.createElement('br'));
+
+      let totEl = document.createElement('b');
+      totEl.style.fontSize = '15px';
+      totEl.textContent = 'GRAND TOTAL: ₹' + b.totalAmount;
+      box.appendChild(totEl);
+
+      if (b.pdfUrl) {
+        let badge = document.createElement('div');
+        badge.style.cssText = 'color:#2e7d32; font-weight:bold; margin-top:6px;';
+        badge.textContent = '✅ PDF Receipt Ready for WhatsApp';
+        box.appendChild(badge);
+      }
+
+      document.getElementById('receiptModal').style.display = 'block';
+    }
+
+    function sendWhatsAppBill() {
+      if (!lastBillData) return;
+      let phone = lastBillData.phone.replace(/\D/g, '');
+      if (phone.length === 10) phone = "91" + phone;
+      if (phone.length < 10) {
+        alert("దయచేసి సరైన 10 అంకెల WhatsApp నంబర్ ఎంటర్ చేయండి!");
+        return;
+      }
+
+      let pdfLine = lastBillData.pdfUrl ? ('\n\n📄 *Download PDF Bill:*\n' + lastBillData.pdfUrl) : '';
+
+      let msg = '*GHAR GHAR SWADESHI* 🇮🇳\n' +
+                '🧾 *Bill No:* ' + lastBillData.billId + '\n' +
+                '📅 *Date:* ' + lastBillData.billTime + '\n' +
+                '👤 *Customer:* ' + lastBillData.name + '\n' +
+                '🆔 *Executive:* ' + lastBillData.salesExec + '\n' +
+                '-------------------------\n' +
+                lastBillData.itemsText + '\n' +
+                '-------------------------\n' +
+                '💰 *Total Paid:* ₹' + lastBillData.totalAmount + ' (' + lastBillData.paymentMode + ')' +
+                pdfLine + '\n\n' +
+                'ధన్యవాదాలు! మళ్ళీ విచ్చేయండి 🙏';
+
+      let waHost = "https://api." + String.fromCharCode(119,104,97,116,115,97,112,112) + ".com/send?";
+      window.open(waHost + "phone=" + phone + "&text=" + encodeURIComponent(msg), "_blank");
+    }
+
+    function closeModal() {
+      document.getElementById('receiptModal').style.display = 'none';
+      cart = [];
+      renderCart();
+      document.getElementById('custName').value = "";
+      document.getElementById('custPhone').value = "";
+    }
+
+    function toggleUpiQR() {
+      let mode = document.getElementById('payMode').value;
+      let qrBox = document.getElementById('upiQrBox');
+      let qrDiv = document.getElementById('qrcode');
+
+      if (mode.includes("UPI")) {
+        let totalAmount = cart.reduce(function(s, c) { return s + (c.price * c.qty); }, 0);
+        if (totalAmount <= 0) {
+          qrBox.style.display = "none";
+          return;
+        }
+        qrBox.style.display = "block";
+        document.getElementById('qrAmountText').innerText = "₹" + totalAmount;
+        qrDiv.innerHTML = "QR కోడ్ తయారవుతోంది...";
+
+        let upiUrl = 'upi://pay?pa=' + encodeURIComponent(SHOP_UPI_ID) + '&pn=' + encodeURIComponent(SHOP_NAME) + '&am=' + totalAmount.toFixed(2) + '&cu=INR';
+
+        fetch(GAS_WEB_APP_URL + "?action=getQr&upi=" + encodeURIComponent(upiUrl))
+          .then(function(res) { return res.json(); })
+          .then(function(data) {
+            qrDiv.innerHTML = '';
+            if (data.qr && data.qr.startsWith("data:image")) {
+              let img = document.createElement('img');
+              img.src = data.qr;
+              img.style.cssText = "width:180px; height:180px; display:block; margin:0 auto;";
+              qrDiv.appendChild(img);
+            } else {
+              qrDiv.innerHTML = "QR లోడ్ కాలేదు: " + (data.qr || "");
+            }
+          })
+          .catch(function(err) {
+            qrDiv.innerHTML = "QR ఎర్రర్: " + err;
+          });
+      } else {
+        qrBox.style.display = "none";
+      }
+    }
+  </script>
+</body>
+</html>
